@@ -302,9 +302,23 @@ enum SettingsPane {
 
 enum LoginItem {
     static var enabled: Bool { SMAppService.mainApp.status == .enabled }
+    private static let wishKey = "wantsLoginItem"
 
     static func set(_ on: Bool) throws {
         if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        UserDefaults.standard.set(on, forKey: wishKey)
+    }
+
+    /// At launch: if the user wants MacCleaner at login but macOS lost the entry
+    /// (e.g. after the login items list was reset), register again – silently.
+    static func repairAtLaunch() {
+        let d = UserDefaults.standard
+        if d.object(forKey: wishKey) == nil {
+            d.set(enabled, forKey: wishKey)   // remember the current state once
+            return
+        }
+        guard d.bool(forKey: wishKey), !enabled, Bundle.main.bundlePath.hasPrefix("/Applications/") else { return }
+        try? SMAppService.mainApp.register()
     }
 }
 

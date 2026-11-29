@@ -135,6 +135,7 @@ struct MenuLabel: View {
             let args = CommandLine.arguments
             if !args.contains(where: { $0 == "--selftest" || $0.hasPrefix("--snapshot") }) {
                 AccessModel.shared.checkAtLaunch()
+                LoginItem.repairAtLaunch()
             }
         }
     }

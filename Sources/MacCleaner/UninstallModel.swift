@@ -264,6 +264,36 @@ enum AppScanner {
         return out
     }
 
+    /// Login items / background items (System Settings → Login Items) whose program is gone,
+    /// e.g. "Cloudflare WARP" still pointing into the emptied Trash. Read without admin rights.
+    static func deadLoginItems(dump given: String? = nil) -> [String] {
+        let dump = given ?? runSync("/usr/bin/sfltool", ["dumpbtm"])
+        let uidHome = "/Users/\(getuid())/"
+        var names: [String] = []
+        for block in dump.components(separatedBy: "\n #") {
+            var name: String?, url: String?, type = ""
+            for line in block.split(separator: "\n") {
+                let l = line.trimmingCharacters(in: .whitespaces)
+                if l.hasPrefix("Name: ") { name = String(l.dropFirst(6)) }
+                if l.hasPrefix("URL: ") { url = String(l.dropFirst(5)) }
+                if l.hasPrefix("Type: ") { type = String(l.dropFirst(6)) }
+            }
+            guard let name, name != "(null)", var path = url, type.hasPrefix("app") || type.contains("legacy")
+                    || type.hasPrefix("login item") else { continue }
+            if path.hasPrefix("file://") { path = URL(string: path)?.path ?? path }
+            guard path.hasPrefix("/") else { continue }
+            if path.hasPrefix(uidHome) { path = home.path + "/" + path.dropFirst(uidHome.count) }
+            else if path.hasPrefix("/Users/") && !path.hasPrefix(home.path + "/") { continue }   // other user
+            if path.hasPrefix("/Volumes/") {
+                // External drive not connected: the program is not gone, only unplugged.
+                let vol = "/Volumes/" + (path.dropFirst(9).split(separator: "/").first.map(String.init) ?? "")
+                if !FileManager.default.fileExists(atPath: vol) { continue }
+            }
+            if !FileManager.default.fileExists(atPath: path), !names.contains(name) { names.append(name) }
+        }
+        return names
+    }
+
     private static func runSync(_ path: String, _ args: [String]) -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
@@ -375,8 +405,12 @@ final class UninstallModel: ObservableObject {
         DiskModel.shared.refresh()
     }
 
+    @Published var deadLogins: [String] = []
+    @Published var loginResetRunning = false
+
     func scanOrphans() async {
         orphanBusy = true
+        deadLogins = await Task.detached { AppScanner.deadLoginItems() }.value
         let installed = apps.isEmpty ? await Task.detached { AppScanner.findApps() }.value : apps
         let found = await Task.detached { AppScanner.orphans(installed: installed) }.value
         let s = await DiskUsage.sizes(found.map { $0.0.path })
@@ -384,6 +418,46 @@ final class UninstallModel: ObservableObject {
             .sorted { $0.size > $1.size }
         orphanBusy = false
         orphansScanned = true
+    }
+
+    /// Apple lets nobody delete a single login item entry; only the whole list can be reset
+    /// (needs the password once, in Terminal). Programs that still exist register again by themselves.
+    func resetLoginItems() {
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent("MacCleaner-Anmeldeobjekte.command")
+        let text = """
+        #!/bin/sh
+        clear
+        echo "MacCleaner räumt die Liste der Anmeldeobjekte auf."
+        echo "Bitte dein Mac-Passwort eingeben (man sieht beim Tippen nichts) und Enter drücken:"
+        echo
+        if sudo /usr/bin/sfltool resetbtm; then
+          echo; echo "Fertig. Bitte den Mac jetzt neu starten. Dieses Fenster kannst du schließen."
+        else
+          echo; echo "Hat nicht geklappt – nichts wurde verändert. Dieses Fenster kannst du schließen."
+        fi
+        """
+        do {
+            try text.write(to: script, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        } catch { message = "Konnte das Terminal nicht vorbereiten."; return }
+        let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+        NSWorkspace.shared.open([script], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+        loginResetRunning = true
+        let before = deadLogins
+        Task {
+            // Wait (up to 5 min) until the dead entries are gone, then put MacCleaner back in the list.
+            for _ in 0..<150 {
+                try? await Task.sleep(for: .seconds(2))
+                let still = await Task.detached { AppScanner.deadLoginItems() }.value
+                if !still.contains(where: before.contains) {
+                    LoginItem.repairAtLaunch()
+                    deadLogins = []
+                    message = "Anmeldeobjekte aufgeräumt – bitte den Mac neu starten."
+                    break
+                }
+            }
+            loginResetRunning = false
+        }
     }
 
     func removeOrphans() async {

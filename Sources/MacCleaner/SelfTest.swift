@@ -26,6 +26,30 @@ enum SelfTest {
         }
         let orphans = AppScanner.orphans(installed: apps)
         line("== Reste ohne Programm: \(orphans.count)")
+        line("== Tote Anmeldeobjekte: \(AppScanner.deadLoginItems().joined(separator: ", "))")
+        // Sample as written by sfltool: an app in the emptied Trash (dead), MacCleaner (alive),
+        // an app on an unplugged drive (not dead) and a plug-in with a relative URL (ignored).
+        let uid = getuid()
+        let sample = """
+         #1:
+                         Name: Beispiel VPN
+                         Type: app (0x2)
+                          URL: /Users/\(uid)/.Trash/Beispiel VPN.app
+         #2:
+                         Name: MacCleaner
+                         Type: app (0x2)
+                          URL: \(Bundle.main.bundlePath)
+         #3:
+                         Name: Auf USB
+                         Type: app (0x2)
+                          URL: /Volumes/Nicht-Angesteckt-XYZ/Auf USB.app
+         #4:
+                         Name: Vorschau.appex
+                         Type: quicklook (0x800)
+                          URL: Contents/PlugIns/Vorschau.appex
+        """
+        let found = AppScanner.deadLoginItems(dump: sample)
+        line("== Probe tote Anmeldeobjekte: \(found == ["Beispiel VPN"] ? "OK" : "FEHLER \(found)")")
         for o in orphans.prefix(15) { line("  \(o.2 ? "[x]" : "[ ]") \(Fmt.path(o.0.path)) – \(o.1)") }
 
         let big = await SpaceScanner.bigFiles(minBytes: 1_000_000_000)

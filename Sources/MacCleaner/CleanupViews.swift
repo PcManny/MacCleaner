@@ -447,10 +447,25 @@ struct UninstallView: View {
                 } actions: {
                     Button("Jetzt suchen") { Task { await m.scanOrphans() } }.buttonStyle(.borderedProminent)
                 }
-            } else if m.orphans.isEmpty {
+            } else if m.orphans.isEmpty && m.deadLogins.isEmpty {
                 ContentUnavailableView("Keine Reste gefunden", systemImage: "checkmark.circle")
             } else {
                 List { ForEach($m.orphans) { $o in LeftoverRow(item: $o) } }
+            }
+            if !m.deadLogins.isEmpty {
+                GroupBox {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Tote Anmeldeobjekte: \(m.deadLogins.joined(separator: ", "))").bold()
+                            Text("Diese Einträge stehen noch in Systemeinstellungen → Anmeldeobjekte, das Programm gibt es aber nicht mehr. macOS lässt nur die ganze Liste zurücksetzen: einmal Passwort im Terminal, danach neu starten. Vorhandene Programme melden sich von selbst wieder an.")
+                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        Button(m.loginResetRunning ? "Läuft …" : "Aufräumen …") { m.resetLoginItems() }
+                            .disabled(m.loginResetRunning)
+                    }
+                }
+                .padding(.horizontal, 20).padding(.top, 8)
             }
             Footer {
                 if let msg = m.message { Text(msg).foregroundStyle(.secondary) }
