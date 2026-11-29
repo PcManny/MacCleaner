@@ -29,6 +29,8 @@ enum Snapshot {
                 ForEach(Page.allCases) { p in
                     HStack(spacing: 8) { IconTile(symbol: p.icon, color: p.color); Text(p.rawValue) }
                 }
+                Spacer(minLength: 20)
+                Text("MacCleaner \(AppLinks.version)").font(.caption).foregroundStyle(.secondary)
             }
             .padding(16).frame(width: 220, alignment: .leading)
             .background(Color(nsColor: .windowBackgroundColor).opacity(0.6))

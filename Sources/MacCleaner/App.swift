@@ -237,6 +237,12 @@ struct MainView: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                Text("MacCleaner \(AppLinks.version)")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+            }
             .navigationSplitViewColumnWidth(min: 200, ideal: 220)
         } detail: {
             switch nav.page ?? .overview {

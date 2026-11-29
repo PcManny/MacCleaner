@@ -309,6 +309,9 @@ enum LoginItem {
 }
 
 enum AppLinks {
+    /// Version number from Info.plist, e.g. "1.4".
+    static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+
     /// Project page on GitHub (issues = bug reports and ideas).
     static let project = "https://github.com/PcManny/MacCleaner"
     /// Always the newest signed and notarized disk image.

@@ -343,7 +343,7 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Einstellungen", subtitle: "MacCleaner \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")") { EmptyView() }
+            PageHeader(title: "Einstellungen", subtitle: "MacCleaner \(AppLinks.version)") { EmptyView() }
             Form {
                 Section("Allgemein") {
                     Toggle("Beim Anmelden automatisch starten", isOn: $login)

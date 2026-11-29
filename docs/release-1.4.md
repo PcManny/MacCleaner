@@ -5,6 +5,7 @@
 - **Papierkorb:** leert auch die Papierkörbe von iCloud Drive und USB-Laufwerken.
 - **Aufräumen:** Häkchen lassen sich wieder abwählen.
 - **Festplattenvollzugriff:** MacCleaner fragt beim ersten Start selbst danach und führt dich zur richtigen Einstellung.
+- **Versionsnummer:** steht jetzt unten in der Seitenleiste.
 - **Weitergeben:** In den Einstellungen gibt es „Link teilen“ – der Link lädt immer die neueste Version.
 
 **Installieren:** `MacCleaner.dmg` laden, öffnen und MacCleaner auf „Programme“ ziehen (alte Version ersetzen). `MacCleaner.zip` ist dieselbe App zum Weiterschicken (mit „Bitte zuerst lesen.html“).
