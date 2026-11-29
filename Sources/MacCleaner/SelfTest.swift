@@ -26,7 +26,7 @@ enum SelfTest {
         }
         let orphans = AppScanner.orphans(installed: apps)
         line("== Reste ohne Programm: \(orphans.count)")
-        for o in orphans.prefix(10) { line("  \(Fmt.path(o.0.path)) – \(o.1)") }
+        for o in orphans.prefix(15) { line("  \(o.2 ? "[x]" : "[ ]") \(Fmt.path(o.0.path)) – \(o.1)") }
 
         let big = await SpaceScanner.bigFiles(minBytes: 1_000_000_000)
         line("== Dateien > 1 GB: \(big.count)")

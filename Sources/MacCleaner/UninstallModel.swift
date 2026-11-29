@@ -79,6 +79,17 @@ enum AppScanner {
         let words = Set(name.split(whereSeparator: { " _-.".contains($0) }).map(String.init)
             .filter { $0.count >= 4 && !generic.contains($0) })
         let appPath = app.url.path + "/"
+        // Company folder: "/Library/Application Support/Cloudflare" for com.cloudflare.… "Cloudflare WARP".
+        let company = parts.count >= 3 && vendor != "com.apple" ? String(parts[1]) : nil
+        var otherVendorApp: Bool?
+        func vendorHasOtherApp() -> Bool {
+            if let known = otherVendorApp { return known }
+            let found = findApps().contains { other in
+                other.url != app.url && vendor.map { other.bundleID?.lowercased().hasPrefix($0 + ".") == true } == true
+            }
+            otherVendorApp = found
+            return found
+        }
 
         var out: [(URL, String, Bool)] = []
         for dir in userLibrary + systemLibrary {
@@ -106,6 +117,11 @@ enum AppScanner {
                 } else if let vendor, vendor != "com.apple", let rest, rest.contains(where: { words.contains($0) }) {
                     // Same vendor and the product name in the entry: com.cloudflare.warp.updater → Cloudflare WARP.
                     out.append((u, "gehört zu \(app.name)", true))
+                } else if let company, s == company, words.contains(s), FS.isDirectory(u.path) {
+                    // Preselect only if no other program of that company is installed.
+                    let other = vendorHasOtherApp()
+                    out.append((u, other ? "Ordner des Herstellers – anderes Programm von ihm ist noch installiert"
+                                         : "Ordner des Herstellers \(app.name.split(separator: " ").first ?? "")", !other))
                 } else if let vendor, vendor != "com.apple", s.hasPrefix(vendor + ".") {
                     out.append((u, "gleicher Hersteller (\(vendor)) – nur wählen, wenn nichts anderes von ihm bleibt", false))
                 }
@@ -137,12 +153,21 @@ enum AppScanner {
     }
 
     /// Library entries named like a bundle ID whose app is no longer installed.
-    static func orphans(installed: [AppEntry]) -> [(URL, String)] {
+    /// Third value: sure (strong proof, preselected) or "bitte prüfen" (not preselected).
+    static func orphans(installed: [AppEntry]) -> [(URL, String, Bool)] {
         let ids = installed.compactMap { $0.bundleID?.lowercased() }
         let regex = try! NSRegularExpression(pattern: "^[a-z0-9-]+\\.[a-z0-9-]+\\.[a-z0-9._-]+$")
         let dirs = ["Application Support", "Caches", "Preferences", "Containers", "Saved Application State",
                     "HTTPStorages", "WebKit", "Logs"].map { home.path + "/Library/" + $0 }
-        var out: [(URL, String)] = []
+            + ["/Library/Application Support", "/Library/Caches", "/Library/Preferences", "/Library/Logs",
+               "/Library/PrivilegedHelperTools"]
+        var out: [(URL, String, Bool)] = []
+        // macOS itself and developer tools, not programs: printer settings, system groups, Swift.
+        let systemNames = ["systemgroup.com.apple", "org.cups.", "org.swift.", "com.apple"]
+        var seen = Set<String>()
+        func add(_ u: URL, _ note: String, sure: Bool) {
+            if seen.insert(u.path).inserted { out.append((u, sure ? "sicher: " + note : note + " – bitte prüfen", sure)) }
+        }
 
         for dir in dirs {
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir) else { continue }
@@ -150,11 +175,37 @@ enum AppScanner {
                 let s = stem(n)
                 let range = NSRange(s.startIndex..., in: s)
                 guard regex.firstMatch(in: s, range: range) != nil,
-                      !s.hasPrefix("com.apple."), !s.hasPrefix("group.com.apple"), !s.hasPrefix("app.maccleaner")
+                      !s.hasPrefix("com.apple."), !s.hasPrefix("group.com.apple"), !s.hasPrefix("app.maccleaner"),
+                      !systemNames.contains(where: { s.hasPrefix($0) })
                 else { continue }
                 if ids.contains(where: { s == $0 || s.hasPrefix($0 + ".") || $0.hasPrefix(s + ".") }) { continue }
-                if NSWorkspace.shared.urlForApplication(withBundleIdentifier: s) != nil { continue }
-                out.append((URL(fileURLWithPath: dir).appendingPathComponent(n), "Programm „\(s)“ ist nicht mehr installiert"))
+                if isInstalled(bundleID: s) { continue }
+                // Sure only if no program of that company is installed any more (else it may share settings).
+                let vendor = s.split(separator: ".").prefix(2).joined(separator: ".")
+                let sure = !ids.contains { $0.hasPrefix(vendor + ".") }
+                add(URL(fileURLWithPath: dir).appendingPathComponent(n), "Programm „\(s)“ ist nicht mehr installiert", sure: sure)
+            }
+        }
+
+        // Programs installed with an installer package (receipt in /var/db/receipts) whose app is gone:
+        // their folders ("/Library/Application Support/Cloudflare") and the receipt itself are left over.
+        for removed in removedPackages(installed: installed) {
+            let others = installed.contains { app in
+                app.bundleID?.lowercased().hasPrefix(removed.vendor + ".") == true
+                    || app.name.lowercased().contains(removed.company)
+            }
+            if others { continue }   // another program of that company still needs its folders
+            let appNames = Set(removed.apps.map { $0.lowercased() })
+            for dir in userLibrary + systemLibrary + dirs {
+                for n in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] {
+                    let s = stem(n)
+                    guard s == removed.company || appNames.contains(s) || s.hasPrefix(removed.vendor + ".") else { continue }
+                    add(URL(fileURLWithPath: dir).appendingPathComponent(n), "Rest von „\(removed.apps[0])“ (Programm entfernt)", sure: true)
+                }
+            }
+            for ext in ["plist", "bom"] {
+                let u = URL(fileURLWithPath: "/var/db/receipts/\(removed.id).\(ext)")
+                if FS.exists(u) { add(u, "Installationsbeleg von „\(removed.apps[0])“", sure: true) }
             }
         }
 
@@ -163,11 +214,70 @@ enum AppScanner {
         for (dir, _) in SecurityScanner.launchDirs {
             for u in FS.children(dir) ?? [] where u.pathExtension == "plist" {
                 if let program = launchProgram(u), program.hasPrefix("/"), !FileManager.default.fileExists(atPath: program) {
-                    out.append((u, "Autostart-Eintrag, dessen Programm fehlt"))
+                    add(u, "Autostart-Eintrag, dessen Programm fehlt", sure: true)
                 }
             }
         }
         return out
+    }
+
+    /// Installed somewhere other than the Trash (LaunchServices still knows apps lying in the Trash).
+    static func isInstalled(bundleID: String) -> Bool {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return false }
+        return !url.path.contains("/.Trash/") && FileManager.default.fileExists(atPath: url.path)
+    }
+
+    struct RemovedPackage { let id: String; let vendor: String; let company: String; let apps: [String] }
+
+    /// Non-Apple installer receipts whose programs (.app) no longer exist.
+    static func removedPackages(installed: [AppEntry]) -> [RemovedPackage] {
+        let receipts = "/var/db/receipts"
+        let ids = ((try? FileManager.default.contentsOfDirectory(atPath: receipts)) ?? [])
+            .filter { $0.hasSuffix(".plist") }.map { String($0.dropLast(6)) }
+            .filter { !$0.lowercased().hasPrefix("com.apple.") }
+        var out: [RemovedPackage] = []
+        for id in ids {
+            let parts = id.lowercased().split(separator: ".")
+            guard parts.count >= 3, parts[1].count >= 4,
+                  let data = FileManager.default.contents(atPath: "\(receipts)/\(id).plist"),
+                  let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+            else { continue }
+            var prefix = info["InstallPrefixPath"] as? String ?? "/"
+            if !prefix.hasPrefix("/") { prefix = "/" + prefix }
+            // Top-level programs of the package, e.g. "Cloudflare WARP.app" in /Applications.
+            let files = runSync("/usr/sbin/pkgutil", ["--only-dirs", "--files", id])
+            let apps = files.split(separator: "\n").map(String.init).filter { line in
+                line.hasSuffix(".app") && !line.dropLast(4).contains(".app/")
+                    && (line.split(separator: "/").count == 1 || line.hasPrefix("Applications/"))
+            }
+            guard !apps.isEmpty else { continue }
+            let gone = apps.allSatisfy { rel in
+                let path = (prefix as NSString).appendingPathComponent(rel)
+                return !FileManager.default.fileExists(atPath: path)
+            }
+            guard gone else { continue }
+            let names = apps.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
+            if installed.contains(where: { names.contains($0.name) }) { continue }   // moved elsewhere
+            out.append(RemovedPackage(id: id, vendor: parts.prefix(2).joined(separator: "."),
+                                      company: String(parts[1]), apps: names))
+        }
+        return out
+    }
+
+    private static func runSync(_ path: String, _ args: [String]) -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        var env = ProcessInfo.processInfo.environment
+        env["LC_ALL"] = "en_US.UTF-8"
+        p.environment = env
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return "" }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
     }
 }
 
@@ -270,7 +380,7 @@ final class UninstallModel: ObservableObject {
         let installed = apps.isEmpty ? await Task.detached { AppScanner.findApps() }.value : apps
         let found = await Task.detached { AppScanner.orphans(installed: installed) }.value
         let s = await DiskUsage.sizes(found.map { $0.0.path })
-        orphans = found.map { Leftover(url: $0.0, size: s[$0.0.path] ?? 0, note: $0.1, selected: false) }
+        orphans = found.map { Leftover(url: $0.0, size: s[$0.0.path] ?? 0, note: $0.1, selected: $0.2) }
             .sorted { $0.size > $1.size }
         orphanBusy = false
         orphansScanned = true

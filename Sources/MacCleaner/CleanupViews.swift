@@ -437,7 +437,7 @@ struct UninstallView: View {
 
     private var orphansPane: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Diese Dateien gehören vermutlich zu Programmen, die nicht mehr installiert sind. Bitte vor dem Entfernen kurz prüfen – im Zweifel nicht auswählen.")
+            Text("Reste von Programmen, die nicht mehr installiert sind. „sicher“ ist schon angehakt, „bitte prüfen“ nur wählen, wenn du das Programm kennst. Alles kommt nur in den Papierkorb.")
                 .foregroundStyle(.secondary).padding(.horizontal, 20).padding(.bottom, 8)
             if m.orphanBusy {
                 ProgressView("Suche läuft …").frame(maxWidth: .infinity, maxHeight: .infinity)
