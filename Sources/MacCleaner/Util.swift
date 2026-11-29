@@ -103,6 +103,24 @@ enum FS {
             .map { URL(fileURLWithPath: path).appendingPathComponent($0) }
     }
 
+    /// Everything in all Trashes the Finder shows as one: ~/.Trash, the iCloud Drive Trash and
+    /// the Trash of every other disk (USB stick, external drive: /Volumes/<name>/.Trashes/<uid>).
+    /// Returns nil when ~/.Trash cannot be read (no Full Disk Access).
+    static func trashItems() -> [URL]? {
+        guard var items = children(h(".Trash")) else { return nil }
+        var others = [h("Library/Mobile Documents/com~apple~CloudDocs/.Trash")]
+        let uid = getuid()
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: "/Volumes")) ?? []
+        where !name.hasPrefix(".") && !name.hasPrefix("com.apple.") {
+            let vol = "/Volumes/" + name
+            // "Macintosh HD" is only a link to the startup disk – its Trash is ~/.Trash.
+            if (try? FileManager.default.destinationOfSymbolicLink(atPath: vol)) != nil { continue }
+            others.append(vol + "/.Trashes/\(uid)")
+        }
+        for dir in others { items += children(dir) ?? [] }
+        return items
+    }
+
     static func existing(_ paths: [String]) -> [URL] {
         paths.filter { FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
     }
@@ -180,13 +198,12 @@ enum Remover {
 
     enum TrashResult { case done, noAccess, failed([String]) }
 
-    /// Permanently deletes everything in the user's Trash. Needs Full Disk Access to read ~/.Trash.
+    /// Permanently deletes everything in all Trashes (see FS.trashItems). Needs Full Disk Access to read ~/.Trash.
     /// Locked files and "deny delete" permissions are cleared first; items owned by another user
     /// (e.g. moved there with admin rights) are deleted with admin rights. Problems are written to
     /// ~/Library/Logs/MacCleaner/Papierkorb.log so the cause can be found later.
     static func emptyTrash() async -> TrashResult {
-        let trash = home.appendingPathComponent(".Trash").path
-        guard let items = FS.children(trash) else { return .noAccess }
+        guard let items = FS.trashItems() else { return .noAccess }
         var log: [String] = []
         var failed: [URL] = []
         for u in items {

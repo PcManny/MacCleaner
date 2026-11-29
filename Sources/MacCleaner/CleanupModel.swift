@@ -229,7 +229,7 @@ final class CleanupModel: ObservableObject {
                 id: "trash", name: "Papierkorb leeren",
                 detail: "Leert den Papierkorb endgültig – auch alles, was hier gerade aufgeräumt wird. Nicht rückgängig zu machen.",
                 icon: "trash", kind: .emptyTrash, selected: false,
-                collect: { FS.children(FS.h(".Trash")) }),
+                collect: { FS.trashItems() }),
         ]
     }
 }

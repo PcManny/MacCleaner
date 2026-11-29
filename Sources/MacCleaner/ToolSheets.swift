@@ -295,7 +295,7 @@ struct TrashToolView: View {
 
     private func refresh() async {
         busy = true
-        if let kids = FS.children(FS.h(".Trash")) {
+        if let kids = FS.trashItems() {
             noAccess = false
             count = kids.count
             size = await DiskUsage.sizes(kids.map(\.path)).values.reduce(0, +)
