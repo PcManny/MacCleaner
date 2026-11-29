@@ -103,7 +103,7 @@ enum AppScanner {
                     let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: other) != nil
                     out.append((u, installed ? "andere Version (\(other)) – ist noch installiert"
                                              : "ältere Version von \(app.name)", !installed))
-                } else if let vendor, vendor != "com.apple", let rest, rest.contains { words.contains($0) } {
+                } else if let vendor, vendor != "com.apple", let rest, rest.contains(where: { words.contains($0) }) {
                     // Same vendor and the product name in the entry: com.cloudflare.warp.updater → Cloudflare WARP.
                     out.append((u, "gehört zu \(app.name)", true))
                 } else if let vendor, vendor != "com.apple", s.hasPrefix(vendor + ".") {
