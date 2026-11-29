@@ -74,13 +74,23 @@ enum AppScanner {
             if base.count >= 4, base.count < last.count { family = parts.dropLast().joined(separator: ".") + "." + base }
         }
 
+        // Distinctive words of the name: "Cloudflare WARP" → cloudflare, warp.
+        let generic: Set<String> = ["helper", "plus", "mini", "free", "lite", "client", "desktop", "update", "updater", "agent"]
+        let words = Set(name.split(whereSeparator: { " _-.".contains($0) }).map(String.init)
+            .filter { $0.count >= 4 && !generic.contains($0) })
+        let appPath = app.url.path + "/"
+
         var out: [(URL, String, Bool)] = []
         for dir in userLibrary + systemLibrary {
             guard let entries = try? FileManager.default.contentsOfDirectory(atPath: dir) else { continue }
             for n in entries {
                 let s = stem(n)
                 let u = URL(fileURLWithPath: dir).appendingPathComponent(n)
-                if let bid, s == bid || s.hasPrefix(bid + ".") || (parts.count >= 3 && s.contains(bid)) {
+                let rest = vendor.flatMap { s.hasPrefix($0 + ".") ? s.dropFirst($0.count + 1).split(separator: ".").map(String.init) : nil }
+                if dir.hasSuffix("/LaunchAgents") || dir.hasSuffix("/LaunchDaemons"),
+                   let program = launchProgram(u), program.hasPrefix(appPath) {
+                    out.append((u, "Hintergrunddienst von \(app.name)", true))
+                } else if let bid, s == bid || s.hasPrefix(bid + ".") || (parts.count >= 3 && s.contains(bid)) {
                     out.append((u, "gehört zu \(app.name)", true))
                 } else if name.count >= 4, names.contains(s) {
                     out.append((u, "trägt den Namen „\(app.name)“", true))
@@ -93,12 +103,26 @@ enum AppScanner {
                     let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: other) != nil
                     out.append((u, installed ? "andere Version (\(other)) – ist noch installiert"
                                              : "ältere Version von \(app.name)", !installed))
+                } else if let vendor, vendor != "com.apple", let rest, rest.contains { words.contains($0) } {
+                    // Same vendor and the product name in the entry: com.cloudflare.warp.updater → Cloudflare WARP.
+                    out.append((u, "gehört zu \(app.name)", true))
                 } else if let vendor, vendor != "com.apple", s.hasPrefix(vendor + ".") {
                     out.append((u, "gleicher Hersteller (\(vendor)) – nur wählen, wenn nichts anderes von ihm bleibt", false))
                 }
             }
         }
         return out
+    }
+
+    /// The program a launchd plist starts (for "open …app" the app itself).
+    static func launchProgram(_ plist: URL) -> String? {
+        guard let data = try? Data(contentsOf: plist.resolvingSymlinksInPath()),
+              let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { return nil }
+        let args = dict["ProgramArguments"] as? [String] ?? []
+        let program = (dict["Program"] as? String) ?? args.first
+        if program == "/usr/bin/open", let app = args.first(where: { $0.hasSuffix(".app") }) { return app }
+        return program
     }
 
     /// "com.hersteller.produkt4.menu" with family "com.hersteller.produkt" → "com.hersteller.produkt4".
@@ -134,15 +158,13 @@ enum AppScanner {
             }
         }
 
-        // Autostart entries whose program no longer exists.
-        let agents = home.path + "/Library/LaunchAgents"
-        for u in FS.children(agents) ?? [] where u.pathExtension == "plist" {
-            guard let data = try? Data(contentsOf: u),
-                  let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-            else { continue }
-            let program = (dict["Program"] as? String) ?? (dict["ProgramArguments"] as? [String])?.first
-            if let program, program.hasPrefix("/"), !FileManager.default.fileExists(atPath: program) {
-                out.append((u, "Autostart-Eintrag, dessen Programm fehlt"))
+        // Autostart entries and background services whose program no longer exists
+        // (e.g. an updater left behind after the app was removed).
+        for (dir, _) in SecurityScanner.launchDirs {
+            for u in FS.children(dir) ?? [] where u.pathExtension == "plist" {
+                if let program = launchProgram(u), program.hasPrefix("/"), !FileManager.default.fileExists(atPath: program) {
+                    out.append((u, "Autostart-Eintrag, dessen Programm fehlt"))
+                }
             }
         }
         return out
