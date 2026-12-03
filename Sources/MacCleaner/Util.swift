@@ -108,7 +108,10 @@ enum FS {
     /// Returns nil when ~/.Trash cannot be read (no Full Disk Access).
     static func trashItems() -> [URL]? {
         guard var items = children(h(".Trash")) else { return nil }
-        var others = [h("Library/Mobile Documents/com~apple~CloudDocs/.Trash")]
+        // iCloud Drive: items deleted from iCloud Desktop/Documents land in "Mobile Documents/.Trash"
+        // (seen on the Mac mini, 03.12.2026); older systems used the CloudDocs subfolder.
+        var others = [h("Library/Mobile Documents/.Trash"),
+                      h("Library/Mobile Documents/com~apple~CloudDocs/.Trash")]
         let uid = getuid()
         for name in (try? FileManager.default.contentsOfDirectory(atPath: "/Volumes")) ?? []
         where !name.hasPrefix(".") && !name.hasPrefix("com.apple.") {
